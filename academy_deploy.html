@@ -1,0 +1,1124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/>
+  <title>EFAF Academy Attendance</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.2/babel.min.js"></script>
+  <style>
+    *{margin:0;padding:0;box-sizing:border-box;}
+    body{background:#0b0b0c;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;}
+    select option{background:#161616;color:#fefdfd;}
+    input[type="date"]::-webkit-calendar-picker-indicator{filter:invert(1);}
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="text/babel">
+    const { useState, useEffect } = React;
+
+    const T = {
+      bg:'#0b0b0c', sur:'#1e1e1e', card:'#161616', bdr:'#2e2e2e',
+      acc:'#deba0e', txt:'#fefdfd', mut:'#787878',
+      grn:'#22c55e', red:'#cd191e', org:'#f97316', blu:'#3b82f6', pur:'#a855f7'
+    };
+    const SM = {
+      present:{ label:'Present', color:'#22c55e' },
+      absent: { label:'Absent',  color:'#cd191e' },
+      late:   { label:'Late',    color:'#f97316' },
+      excused:{ label:'Excused', color:'#3b82f6' },
+      injured:{ label:'Injured', color:'#a855f7' },
+    };
+    const ST  = ['Practice','Game / Match','Film Session','Conditioning / Fitness','Other'];
+    const POS = ['QB','RB','FB','WR','TE','OL','DL','LB','DB','K','P','Other'];
+    const AGs = ['U13','U15','Other'];
+    const NAV_ICONS = { 'Teams':'👥', 'Log Session':'📋', 'History':'🕐' };
+
+    const uid      = function() { return Math.random().toString(36).slice(2,8); };
+    const todayStr = function() { return new Date().toISOString().slice(0,10); };
+    const isPresent = function(s) { return s === 'present' || s === 'late'; };
+    const teamLabel = function(t, schools) {
+      var sc = schools && schools.find(function(s) { return s.id === t.schoolId; });
+      return sc ? sc.name + ' (' + t.ageGroup + ')' : t.name + ' (' + t.ageGroup + ')';
+    };
+
+    const sGet = async function(k, fb) {
+      try {
+        var val = localStorage.getItem('afl_' + k);
+        return val ? JSON.parse(val) : fb;
+      } catch(e) { return fb; }
+    };
+    const sSet = async function(k, v) {
+      try { localStorage.setItem('afl_' + k, JSON.stringify(v)); } catch(e) {}
+    };
+
+    const SEED = {
+      settings: { adminPin:'1234' },
+      schools:  [{ id:'s1', name:'MASE', pin:'1111' }],
+      teams:    [
+        { id:'t1', name:'MASE', ageGroup:'U13', schoolId:'s1' },
+        { id:'t2', name:'MASE', ageGroup:'U15', schoolId:'s1' },
+      ],
+      coaches: [
+        { id:'c1', name:'Coach Ahmed', teamIds:['t1'], schoolId:'s1' },
+        { id:'c2', name:'Coach Omar',  teamIds:['t2'], schoolId:'s1' },
+      ],
+      players: [
+        { id:'p1', name:'Ali Hassan',   teamId:'t1', number:'7',  position:'QB' },
+        { id:'p2', name:'Karim Nabil',  teamId:'t1', number:'21', position:'RB' },
+        { id:'p3', name:'Youssef Said', teamId:'t1', number:'88', position:'WR' },
+        { id:'p4', name:'Mohamed Adel', teamId:'t2', number:'54', position:'LB' },
+        { id:'p5', name:'Tarek Wael',   teamId:'t2', number:'33', position:'DB' },
+      ],
+      sessions: [], attendance: [],
+    };
+
+    function Btn(props) {
+      var color = props.color || T.acc;
+      var style = props.style || {};
+      return (
+        <button onClick={props.onClick} disabled={props.disabled} style={Object.assign({
+          background: props.danger ? T.red : props.outline ? 'transparent' : color,
+          color: props.danger ? '#fff' : props.outline ? color : '#000',
+          border: '2px solid ' + (props.danger ? T.red : color),
+          borderRadius:10, fontWeight:700,
+          cursor: props.disabled ? 'not-allowed' : 'pointer',
+          opacity: props.disabled ? 0.5 : 1,
+          padding: props.sm ? '8px 14px' : '12px 22px',
+          fontSize: props.sm ? 13 : 15,
+          minHeight: props.sm ? 36 : 48,
+          width: props.full ? '100%' : 'auto',
+          boxSizing:'border-box'
+        }, style)}>{props.children}</button>
+      );
+    }
+
+    function DelBtn(props) {
+      const [armed, setArmed] = useState(false);
+      if (armed) {
+        return (
+          <span style={{ display:'inline-flex', gap:6 }}>
+            <Btn danger sm onClick={function() { props.onDelete(props.id); setArmed(false); }}>Sure?</Btn>
+            <Btn outline sm onClick={function() { setArmed(false); }}>No</Btn>
+          </span>
+        );
+      }
+      return <Btn danger sm onClick={function() { setArmed(true); }}>Del</Btn>;
+    }
+
+    function Card(props) {
+      return (
+        <div onClick={props.onClick} style={Object.assign({ background:T.card, border:'1px solid '+T.bdr, borderRadius:14, padding:'16px' }, props.style)}>
+          {props.children}
+        </div>
+      );
+    }
+
+    function Modal(props) {
+      return (
+        <div style={{ position:'fixed', inset:0, background:'rgba(0,0,0,0.7)', display:'flex', alignItems:'flex-end', zIndex:200 }}
+          onClick={function(e) { if (e.target === e.currentTarget) props.onClose(); }}>
+          <div style={{ background:T.sur, borderRadius:'20px 20px 0 0', padding:'8px 20px 32px', width:'100%', maxHeight:'92vh', overflowY:'auto' }}>
+            <div style={{ width:36, height:4, background:T.bdr, borderRadius:2, margin:'10px auto 20px' }} />
+            <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:20 }}>
+              <span style={{ color:T.txt, fontSize:18, fontWeight:800 }}>{props.title}</span>
+              <button onClick={props.onClose} style={{ background:T.card, border:'none', color:T.mut, fontSize:16, cursor:'pointer', padding:'6px 10px', borderRadius:8 }}>X</button>
+            </div>
+            {props.children}
+          </div>
+        </div>
+      );
+    }
+
+    function Inp(props) {
+      return (
+        <div style={{ marginBottom:16 }}>
+          {props.label && <label style={{ display:'block', color:T.mut, fontSize:12, fontWeight:700, marginBottom:6, textTransform:'uppercase', letterSpacing:'0.6px' }}>{props.label}</label>}
+          <input type={props.type||'text'} value={props.value}
+            onChange={function(e) { if (props.onChange) props.onChange(e.target.value); }}
+            placeholder={props.placeholder||''} readOnly={props.readOnly}
+            style={{ width:'100%', background:T.card, border:'1px solid '+T.bdr, borderRadius:10, padding:'13px 16px', color:T.txt, fontSize:16, outline:'none', boxSizing:'border-box', opacity:props.readOnly?0.7:1 }}
+          />
+        </div>
+      );
+    }
+
+    function Sel(props) {
+      return (
+        <div style={{ marginBottom:16 }}>
+          {props.label && <label style={{ display:'block', color:T.mut, fontSize:12, fontWeight:700, marginBottom:6, textTransform:'uppercase', letterSpacing:'0.6px' }}>{props.label}</label>}
+          <select value={props.value} onChange={function(e) { props.onChange(e.target.value); }}
+            style={{ width:'100%', background:T.card, border:'1px solid '+T.bdr, borderRadius:10, padding:'13px 16px', color:T.txt, fontSize:16, outline:'none', boxSizing:'border-box' }}>
+            {props.options.map(function(o) {
+              if (typeof o === 'string') return <option key={o} value={o}>{o}</option>;
+              return <option key={o.v} value={o.v}>{o.l}</option>;
+            })}
+          </select>
+        </div>
+      );
+    }
+
+    function PinInp(props) {
+      const [show, setShow] = useState(false);
+      return (
+        <div style={{ marginBottom:16 }}>
+          <label style={{ display:'block', color:T.mut, fontSize:12, fontWeight:700, marginBottom:6, textTransform:'uppercase', letterSpacing:'0.6px' }}>PIN</label>
+          <div style={{ display:'flex', gap:10 }}>
+            <input type={show?'text':'password'} value={props.value}
+              onChange={function(e) { props.onChange(e.target.value); }} placeholder="Numbers only"
+              style={{ flex:1, background:T.card, border:'1px solid '+T.bdr, borderRadius:10, padding:'13px 16px', color:T.txt, fontSize:16, outline:'none', boxSizing:'border-box' }}
+            />
+            <button onClick={function() { setShow(function(s) { return !s; }); }}
+              style={{ background:T.card, border:'1px solid '+T.bdr, borderRadius:10, padding:'13px 16px', color:T.mut, cursor:'pointer', fontSize:14, fontWeight:700, minWidth:70 }}>
+              {show?'Hide':'Show'}
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    function Badge(props) {
+      return <span style={{ background:props.color+'22', color:props.color, border:'1px solid '+props.color+'44', borderRadius:20, padding:'4px 12px', fontSize:12, fontWeight:700 }}>{props.label}</span>;
+    }
+
+    function StatCard(props) {
+      var color = props.color || T.acc;
+      return (
+        <Card style={{ textAlign:'center', padding:'14px 8px' }}>
+          <div style={{ color:color, fontSize:24, fontWeight:900, lineHeight:1 }}>{props.value}</div>
+          <div style={{ color:T.mut, fontSize:10, fontWeight:700, marginTop:5, textTransform:'uppercase', letterSpacing:'0.5px', lineHeight:1.2 }}>{props.label}</div>
+        </Card>
+      );
+    }
+
+    function StatGrid(props) {
+      return <div style={{ display:'grid', gridTemplateColumns:'repeat(3,1fr)', gap:10, marginBottom:18 }}>{props.children}</div>;
+    }
+
+    function TopTabs(props) {
+      return (
+        <div style={{ display:'flex', gap:6, overflowX:'auto', marginBottom:20, paddingBottom:4 }}>
+          {props.tabs.map(function(t) {
+            return (
+              <button key={t} onClick={function() { props.onSelect(t); }}
+                style={{ flexShrink:0, padding:'10px 18px', borderRadius:20, border:'none', cursor:'pointer', fontSize:13, fontWeight:700, background:props.active===t?T.acc:T.card, color:props.active===t?'#000':T.mut, whiteSpace:'nowrap', minHeight:40 }}
+              >{t}</button>
+            );
+          })}
+        </div>
+      );
+    }
+
+    function BottomNav(props) {
+      return (
+        <div style={{ position:'fixed', bottom:0, left:0, right:0, background:'rgba(30,30,30,0.92)', borderTop:'1px solid '+T.bdr, display:'flex', zIndex:100 }}>
+          {props.tabs.map(function(t) {
+            return (
+              <button key={t} onClick={function() { props.onSelect(t); }}
+                style={{ flex:1, padding:'10px 0 14px', background:'none', border:'none', cursor:'pointer', color:props.active===t?T.acc:T.mut }}>
+                <div style={{ fontSize:22 }}>{NAV_ICONS[t]||'.'}</div>
+                <div style={{ fontSize:10, fontWeight:700, marginTop:2 }}>{t}</div>
+              </button>
+            );
+          })}
+        </div>
+      );
+    }
+
+    function Header(props) {
+      return (
+        <div style={{ background:'rgba(30,30,30,0.92)', borderBottom:'1px solid '+T.bdr, padding:'14px 16px', display:'flex', justifyContent:'space-between', alignItems:'center', position:'sticky', top:0, zIndex:50 }}>
+          <div style={{ display:'flex', alignItems:'center', gap:10 }}>
+            <span style={{ fontSize:24 }}>🏈</span>
+            <div>
+              <div style={{ fontWeight:900, fontSize:16, color:T.acc }}>{props.name}</div>
+              <div style={{ fontSize:11, color:T.mut }}>{props.sub}</div>
+            </div>
+          </div>
+          <Btn onClick={props.onLogout} outline sm>Logout</Btn>
+        </div>
+      );
+    }
+
+    function TeamCheckboxes(props) {
+      return (
+        <div style={{ marginBottom:16 }}>
+          <label style={{ display:'block', color:T.mut, fontSize:12, fontWeight:700, marginBottom:10, textTransform:'uppercase', letterSpacing:'0.6px' }}>Assigned Teams</label>
+          <div style={{ display:'flex', flexDirection:'column', gap:8 }}>
+            {props.teams.length === 0 && <div style={{ color:T.mut, fontSize:14 }}>No teams yet.</div>}
+            {props.teams.map(function(t) {
+              var isSel = props.selected.indexOf(t.id) > -1;
+              return (
+                <label key={t.id} style={{ display:'flex', alignItems:'center', gap:12, cursor:'pointer', padding:'12px 14px', background:T.bg, borderRadius:10, border:'2px solid '+(isSel?T.acc:T.bdr) }}>
+                  <input type="checkbox" checked={isSel}
+                    onChange={function(e) { props.onChange(e.target.checked ? props.selected.concat(t.id) : props.selected.filter(function(id) { return id !== t.id; })); }}
+                    style={{ accentColor:T.acc, width:18, height:18, cursor:'pointer' }}
+                  />
+                  <span style={{ color:T.txt, fontSize:15, fontWeight:600 }}>{teamLabel(t, props.schools)}</span>
+                </label>
+              );
+            })}
+          </div>
+        </div>
+      );
+    }
+
+    function CoachCheckboxes(props) {
+      return (
+        <div style={{ marginBottom:10 }}>
+          <label style={{ display:'block', color:T.mut, fontSize:12, fontWeight:700, marginBottom:10, textTransform:'uppercase', letterSpacing:'0.6px' }}>{props.label}</label>
+          {props.coaches.length === 0
+            ? <div style={{ color:T.mut, fontSize:14 }}>No coaches for this team.</div>
+            : props.coaches.map(function(c) {
+                var isSel = props.selected.indexOf(c.id) > -1;
+                return (
+                  <label key={c.id} style={{ display:'flex', alignItems:'center', gap:12, cursor:'pointer', padding:'12px 14px', background:T.bg, borderRadius:10, border:'2px solid '+(isSel?T.acc:T.bdr), marginBottom:8 }}>
+                    <input type="checkbox" checked={isSel}
+                      onChange={function(e) { props.onChange(e.target.checked ? props.selected.concat(c.id) : props.selected.filter(function(id) { return id !== c.id; })); }}
+                      style={{ accentColor:T.acc, width:18, height:18, cursor:'pointer' }}
+                    />
+                    <span style={{ color:T.txt, fontSize:15, fontWeight:600 }}>{c.name}</span>
+                  </label>
+                );
+              })
+          }
+        </div>
+      );
+    }
+
+    function DateFilter(props) {
+      return (
+        <Card style={{ marginBottom:16, padding:'14px 16px' }}>
+          <div style={{ color:T.mut, fontSize:12, fontWeight:700, marginBottom:12, textTransform:'uppercase' }}>Date Filter</div>
+          <div style={{ display:'flex', gap:10 }}>
+            <div style={{ flex:1 }}>
+              <label style={{ display:'block', color:T.mut, fontSize:11, marginBottom:5 }}>From</label>
+              <input type="date" value={props.from} onChange={function(e) { props.setFrom(e.target.value); }}
+                style={{ width:'100%', background:T.card, border:'1px solid '+T.bdr, borderRadius:10, padding:'10px 12px', color:T.txt, fontSize:14, outline:'none', boxSizing:'border-box' }}
+              />
+            </div>
+            <div style={{ flex:1 }}>
+              <label style={{ display:'block', color:T.mut, fontSize:11, marginBottom:5 }}>To</label>
+              <input type="date" value={props.to} onChange={function(e) { props.setTo(e.target.value); }}
+                style={{ width:'100%', background:T.card, border:'1px solid '+T.bdr, borderRadius:10, padding:'10px 12px', color:T.txt, fontSize:14, outline:'none', boxSizing:'border-box' }}
+              />
+            </div>
+          </div>
+          {(props.from||props.to) && (
+            <button onClick={function() { props.setFrom(''); props.setTo(''); }}
+              style={{ marginTop:10, background:'none', border:'1px solid '+T.bdr, borderRadius:8, padding:'7px 14px', color:T.mut, cursor:'pointer', fontSize:13, fontWeight:600 }}>
+              Clear filter
+            </button>
+          )}
+        </Card>
+      );
+    }
+
+    function Login(props) {
+      const [pin, setPin] = useState('');
+      const [err, setErr] = useState('');
+      function handle(k) {
+        if (k==='X') { setPin(function(p) { return p.slice(0,-1); }); setErr(''); }
+        else if (k==='OK') {
+          if (!pin) { setErr('Enter a PIN'); return; }
+          props.onLogin(pin, function(msg) { setErr(msg); setPin(''); });
+        } else if (pin.length < 4) {
+          setPin(function(p) { return p+k; });
+        }
+      }
+      var keys = ['1','2','3','4','5','6','7','8','9','X','0','OK'];
+      return (
+        <div style={{ minHeight:'100vh', background:T.bg, display:'flex', flexDirection:'column', alignItems:'center', justifyContent:'center', padding:24 }}>
+          <div style={{ width:'100%', maxWidth:340 }}>
+            <div style={{ textAlign:'center', marginBottom:36 }}>
+              <div style={{ fontSize:64, lineHeight:1 }}>🏈</div>
+              <h1 style={{ color:T.txt, fontSize:28, fontWeight:900, margin:'12px 0 6px' }}>ACADEMY</h1>
+              <div style={{ color:T.acc, fontSize:12, fontWeight:700, letterSpacing:'3px' }}>ATTENDANCE SYSTEM</div>
+            </div>
+            <Card style={{ marginBottom:20, padding:'20px 24px' }}>
+              <div style={{ display:'flex', justifyContent:'center', gap:18, padding:'6px 0' }}>
+                {[0,1,2,3].map(function(i) {
+                  return <div key={i} style={{ width:16, height:16, borderRadius:'50%', background:i<pin.length?T.acc:T.bdr }} />;
+                })}
+              </div>
+              {err && <div style={{ color:T.red, fontSize:14, fontWeight:600, marginTop:12, textAlign:'center' }}>{err}</div>}
+            </Card>
+            <div style={{ display:'grid', gridTemplateColumns:'repeat(3,1fr)', gap:10 }}>
+              {keys.map(function(k) {
+                return (
+                  <button key={k} onClick={function() { handle(k); }}
+                    style={{ background:k==='OK'?T.acc:k==='X'?T.sur:T.card, color:k==='OK'?'#000':T.txt, border:k==='OK'?'none':'1px solid '+T.bdr, borderRadius:14, padding:'20px 0', fontSize:k.length>1?16:24, fontWeight:700, cursor:'pointer', minHeight:64 }}
+                  >{k}</button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    function AdminApp(props) {
+      const [tab, setTab] = useState('Dashboard');
+      function upd(key, val) { props.setData(function(d) { return Object.assign({}, d, { [key]:val }); }); sSet(key, val); }
+      return (
+        <div style={{ minHeight:'100vh', background:T.bg, color:T.txt }}>
+          <Header name="ACADEMY" sub="ADMIN PANEL" onLogout={props.onLogout} />
+          <div style={{ padding:'16px', maxWidth:640, margin:'0 auto' }}>
+            <TopTabs tabs={['Dashboard','Schools','Teams','Roster','Coaches','Reports','History']} active={tab} onSelect={setTab} />
+            {tab==='Dashboard' && <AdminDash    data={props.data} />}
+            {tab==='Schools'   && <AdminSchools data={props.data} upd={upd} />}
+            {tab==='Teams'     && <AdminTeams   data={props.data} upd={upd} />}
+            {tab==='Roster'    && <AdminRoster  data={props.data} upd={upd} />}
+            {tab==='Coaches'   && <AdminCoaches data={props.data} upd={upd} />}
+            {tab==='Reports'   && <AdminReports data={props.data} />}
+            {tab==='History'   && <AdminHistory data={props.data} upd={upd} />}
+          </div>
+        </div>
+      );
+    }
+
+    function AdminDash(props) {
+      const [df, setDf] = useState('');
+      const [dt, setDt] = useState('');
+      var d = props.data;
+      var filt = d.sessions.filter(function(s) { return (!df||s.date>=df)&&(!dt||s.date<=dt); });
+      var fAtt = d.attendance.filter(function(a) { return filt.some(function(s) { return s.id===a.sessionId; }); });
+      var tot = fAtt.length, pres = fAtt.filter(function(a) { return isPresent(a.status); }).length;
+      var rate = tot>0?Math.round(pres/tot*100):0;
+      var recent = filt.slice().sort(function(a,b) { return b.date.localeCompare(a.date); }).slice(0,6);
+      return (
+        <div>
+          <DateFilter from={df} to={dt} setFrom={setDf} setTo={setDt} />
+          <StatGrid>
+            <StatCard label="Schools"   value={d.schools.length} />
+            <StatCard label="Teams"     value={d.teams.length} />
+            <StatCard label="Players"   value={d.players.length} />
+            <StatCard label="Coaches"   value={d.coaches.length} />
+            <StatCard label="Sessions"  value={filt.length} />
+            <StatCard label="Att.Rate"  value={tot>0?rate+'%':'-'} color={rate>75?T.grn:rate>50?T.org:T.red} />
+          </StatGrid>
+          <Card>
+            <div style={{ fontWeight:800, fontSize:14, marginBottom:14, color:T.acc }}>RECENT SESSIONS</div>
+            {recent.length===0 ? <div style={{ color:T.mut }}>No sessions in this range.</div> : recent.map(function(s) {
+              var team = d.teams.find(function(t) { return t.id===s.teamId; });
+              var school = team ? d.schools.find(function(sc) { return sc.id===team.schoolId; }) : null;
+              var sA = d.attendance.filter(function(a) { return a.sessionId===s.id; });
+              var sP = sA.filter(function(a) { return isPresent(a.status); }).length;
+              return (
+                <div key={s.id} style={{ display:'flex', justifyContent:'space-between', alignItems:'center', padding:'13px 0', borderBottom:'1px solid '+T.bdr }}>
+                  <div>
+                    <div style={{ fontWeight:700, fontSize:15 }}>{s.type}</div>
+                    <div style={{ color:T.mut, fontSize:12, marginTop:2 }}>{school?school.name:'?'} ({team?team.ageGroup:'?'}) · {s.date}</div>
+                  </div>
+                  <Badge label={sP+'/'+sA.length} color={T.grn} />
+                </div>
+              );
+            })}
+          </Card>
+        </div>
+      );
+    }
+
+    function AdminSchools(props) {
+      var d = props.data;
+      const [modal, setModal] = useState(null);
+      const [form,  setForm]  = useState({ name:'', pin:'' });
+      function openAdd()  { setForm({ name:'', pin:'' }); setModal('new'); }
+      function openEdit(s){ setForm({ name:s.name, pin:s.pin }); setModal(s.id); }
+      function save() {
+        if (!form.name.trim()||!form.pin.trim()) return;
+        if (modal==='new') props.upd('schools', d.schools.concat({ id:uid(), name:form.name.trim(), pin:form.pin }));
+        else props.upd('schools', d.schools.map(function(s) { return s.id===modal?Object.assign({},s,form):s; }));
+        setModal(null);
+      }
+      function tCount(id) { return d.teams.filter(function(t) { return t.schoolId===id; }).length; }
+      function pCount(id) {
+        var tIds = d.teams.filter(function(t) { return t.schoolId===id; }).map(function(t) { return t.id; });
+        return d.players.filter(function(p) { return tIds.indexOf(p.teamId)>-1; }).length;
+      }
+      return (
+        <div>
+          <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:14 }}>
+            <div style={{ fontWeight:800, fontSize:18 }}>Schools ({d.schools.length})</div>
+            <Btn onClick={openAdd} sm>+ Add</Btn>
+          </div>
+          {d.schools.length===0 && <Card><div style={{ color:T.mut }}>No schools yet.</div></Card>}
+          {d.schools.map(function(s) {
+            return (
+              <Card key={s.id} style={{ marginBottom:10 }}>
+                <div style={{ display:'flex', justifyContent:'space-between', alignItems:'flex-start' }}>
+                  <div style={{ flex:1 }}>
+                    <div style={{ fontWeight:800, fontSize:17 }}>{s.name}</div>
+                    <div style={{ color:T.mut, fontSize:13, marginTop:4 }}>{tCount(s.id)} teams · {pCount(s.id)} players</div>
+                    <div style={{ display:'flex', gap:6, marginTop:8, flexWrap:'wrap' }}>
+                      {d.teams.filter(function(t) { return t.schoolId===s.id; }).map(function(t) { return <Badge key={t.id} label={t.ageGroup} color={T.acc} />; })}
+                    </div>
+                  </div>
+                  <div style={{ display:'flex', gap:8, marginLeft:12 }}>
+                    <Btn onClick={function() { openEdit(s); }} outline sm>Edit</Btn>
+                    <DelBtn id={s.id} onDelete={function(id) { props.upd('schools', d.schools.filter(function(x) { return x.id!==id; })); }} />
+                  </div>
+                </div>
+              </Card>
+            );
+          })}
+          {modal && (
+            <Modal title={modal==='new'?'Add School':'Edit School'} onClose={function() { setModal(null); }}>
+              <Inp label="School Name" value={form.name} onChange={function(v) { setForm(function(f) { return Object.assign({},f,{name:v}); }); }} placeholder="e.g. MASE" />
+              <PinInp value={form.pin} onChange={function(v) { setForm(function(f) { return Object.assign({},f,{pin:v.replace(/\D/g,'')}); }); }} />
+              <div style={{ color:T.mut, fontSize:13, marginBottom:16 }}>This PIN is used to log in as this school.</div>
+              <div style={{ display:'flex', gap:10 }}>
+                <Btn onClick={save} full>Save</Btn>
+                <Btn onClick={function() { setModal(null); }} outline full>Cancel</Btn>
+              </div>
+            </Modal>
+          )}
+        </div>
+      );
+    }
+
+    function AdminTeams(props) {
+      var d = props.data;
+      const [modal, setModal] = useState(null);
+      const [form,  setForm]  = useState({ name:'', ageGroup:'U13', schoolId:'' });
+      function openAdd()  { setForm({ name:'', ageGroup:'U13', schoolId:d.schools[0]?d.schools[0].id:'' }); setModal('new'); }
+      function openEdit(t){ setForm({ name:t.name, ageGroup:AGs.indexOf(t.ageGroup)>-1?t.ageGroup:AGs[0], schoolId:t.schoolId||'' }); setModal(t.id); }
+      function save() {
+        if (!form.name.trim()) return;
+        if (modal==='new') props.upd('teams', d.teams.concat({ id:uid(), name:form.name.trim(), ageGroup:form.ageGroup, schoolId:form.schoolId }));
+        else props.upd('teams', d.teams.map(function(t) { return t.id===modal?Object.assign({},t,form):t; }));
+        setModal(null);
+      }
+      var grouped = d.schools.map(function(sc) { return { school:sc, items:d.teams.filter(function(t) { return t.schoolId===sc.id; }) }; });
+      var unassigned = d.teams.filter(function(t) { return !d.schools.find(function(s) { return s.id===t.schoolId; }); });
+      return (
+        <div>
+          <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:14 }}>
+            <div style={{ fontWeight:800, fontSize:18 }}>Teams ({d.teams.length})</div>
+            <Btn onClick={openAdd} sm>+ Add</Btn>
+          </div>
+          {grouped.map(function(g) {
+            return (
+              <div key={g.school.id} style={{ marginBottom:20 }}>
+                <div style={{ fontWeight:800, fontSize:14, color:T.acc, marginBottom:8, paddingBottom:6, borderBottom:'1px solid '+T.bdr }}>{g.school.name}</div>
+                {g.items.length===0 ? <div style={{ color:T.mut, fontSize:14, marginBottom:8 }}>No teams yet.</div>
+                  : g.items.map(function(t) {
+                      return (
+                        <Card key={t.id} style={{ marginBottom:8 }}>
+                          <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center' }}>
+                            <div>
+                              <div style={{ fontWeight:700, fontSize:16 }}>{t.name}</div>
+                              <div style={{ color:T.mut, fontSize:13, marginTop:2 }}>{t.ageGroup} · {d.players.filter(function(p) { return p.teamId===t.id; }).length} players</div>
+                            </div>
+                            <div style={{ display:'flex', gap:8 }}>
+                              <Btn onClick={function() { openEdit(t); }} outline sm>Edit</Btn>
+                              <DelBtn id={t.id} onDelete={function(id) { props.upd('teams', d.teams.filter(function(x) { return x.id!==id; })); }} />
+                            </div>
+                          </div>
+                        </Card>
+                      );
+                    })
+                }
+              </div>
+            );
+          })}
+          {unassigned.length>0 && (
+            <div>
+              <div style={{ fontWeight:700, fontSize:14, color:T.mut, marginBottom:8 }}>Unassigned</div>
+              {unassigned.map(function(t) {
+                return (
+                  <Card key={t.id} style={{ marginBottom:8 }}>
+                    <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center' }}>
+                      <div><div style={{ fontWeight:700 }}>{t.name}</div><div style={{ color:T.mut, fontSize:13 }}>{t.ageGroup}</div></div>
+                      <div style={{ display:'flex', gap:8 }}>
+                        <Btn onClick={function() { openEdit(t); }} outline sm>Edit</Btn>
+                        <DelBtn id={t.id} onDelete={function(id) { props.upd('teams', d.teams.filter(function(x) { return x.id!==id; })); }} />
+                      </div>
+                    </div>
+                  </Card>
+                );
+              })}
+            </div>
+          )}
+          {modal && (
+            <Modal title={modal==='new'?'Add Team':'Edit Team'} onClose={function() { setModal(null); }}>
+              <Inp label="Team Name" value={form.name} onChange={function(v) { setForm(function(f) { return Object.assign({},f,{name:v}); }); }} placeholder="e.g. MASE" />
+              <Sel label="Age Group" value={form.ageGroup} onChange={function(v) { setForm(function(f) { return Object.assign({},f,{ageGroup:v}); }); }} options={AGs} />
+              <Sel label="School" value={form.schoolId} onChange={function(v) { setForm(function(f) { return Object.assign({},f,{schoolId:v}); }); }}
+                options={[{v:'',l:'-- No School --'}].concat(d.schools.map(function(s) { return {v:s.id,l:s.name}; }))} />
+              <div style={{ display:'flex', gap:10, marginTop:8 }}>
+                <Btn onClick={save} full>Save</Btn>
+                <Btn onClick={function() { setModal(null); }} outline full>Cancel</Btn>
+              </div>
+            </Modal>
+          )}
+        </div>
+      );
+    }
+
+    function AdminRoster(props) {
+      var d = props.data;
+      const [selTeam, setSelTeam] = useState(d.teams[0]?d.teams[0].id:'');
+      const [modal,   setModal]   = useState(null);
+      const [form,    setForm]    = useState({ name:'', number:'', position:'QB', teamId:'' });
+      var tp = d.players.filter(function(p) { return p.teamId===selTeam; });
+      function openAdd()  { setForm({ name:'', number:'', position:'QB', teamId:selTeam }); setModal('new'); }
+      function openEdit(p){ setForm({ name:p.name, number:p.number, position:p.position, teamId:p.teamId }); setModal(p.id); }
+      function save() {
+        if (!form.name.trim()) return;
+        if (modal==='new') props.upd('players', d.players.concat({ id:uid(), name:form.name.trim(), number:form.number, position:form.position, teamId:form.teamId }));
+        else props.upd('players', d.players.map(function(p) { return p.id===modal?Object.assign({},p,form):p; }));
+        setModal(null);
+      }
+      return (
+        <div>
+          <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:14, flexWrap:'wrap', gap:10 }}>
+            <div style={{ fontWeight:800, fontSize:18 }}>Roster</div>
+            <div style={{ display:'flex', gap:10 }}>
+              <select value={selTeam} onChange={function(e) { setSelTeam(e.target.value); }}
+                style={{ background:T.card, border:'1px solid '+T.bdr, borderRadius:10, padding:'8px 12px', color:T.txt, fontSize:14 }}>
+                {d.schools.map(function(sc) {
+                  return (
+                    <optgroup key={sc.id} label={sc.name}>
+                      {d.teams.filter(function(t) { return t.schoolId===sc.id; }).map(function(t) { return <option key={t.id} value={t.id}>{t.name} ({t.ageGroup})</option>; })}
+                    </optgroup>
+                  );
+                })}
+                {d.teams.filter(function(t) { return !d.schools.find(function(s) { return s.id===t.schoolId; }); }).map(function(t) { return <option key={t.id} value={t.id}>{t.name}</option>; })}
+              </select>
+              <Btn onClick={openAdd} sm>+ Add</Btn>
+            </div>
+          </div>
+          {tp.length===0 ? <Card><div style={{ color:T.mut }}>No players in this team.</div></Card>
+            : tp.map(function(p) {
+                return (
+                  <Card key={p.id} style={{ marginBottom:8 }}>
+                    <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center' }}>
+                      <div style={{ display:'flex', alignItems:'center', gap:14 }}>
+                        <div style={{ width:44, height:44, borderRadius:10, background:T.acc, color:'#000', display:'flex', alignItems:'center', justifyContent:'center', fontWeight:900, fontSize:16, flexShrink:0 }}>{p.number||'?'}</div>
+                        <div><div style={{ fontWeight:700, fontSize:15 }}>{p.name}</div><div style={{ color:T.mut, fontSize:13 }}>{p.position}</div></div>
+                      </div>
+                      <div style={{ display:'flex', gap:8 }}>
+                        <Btn onClick={function() { openEdit(p); }} outline sm>Edit</Btn>
+                        <DelBtn id={p.id} onDelete={function(id) { props.upd('players', d.players.filter(function(x) { return x.id!==id; })); }} />
+                      </div>
+                    </div>
+                  </Card>
+                );
+              })
+          }
+          {modal && (
+            <Modal title={modal==='new'?'Add Player':'Edit Player'} onClose={function() { setModal(null); }}>
+              <Inp label="Full Name" value={form.name}     onChange={function(v) { setForm(function(f) { return Object.assign({},f,{name:v}); }); }}     placeholder="Player name" />
+              <Inp label="Jersey #"  value={form.number}   onChange={function(v) { setForm(function(f) { return Object.assign({},f,{number:v}); }); }}   placeholder="e.g. 7" />
+              <Sel label="Position"  value={form.position} onChange={function(v) { setForm(function(f) { return Object.assign({},f,{position:v}); }); }} options={POS} />
+              <Sel label="Team"      value={form.teamId}   onChange={function(v) { setForm(function(f) { return Object.assign({},f,{teamId:v}); }); }}
+                options={d.teams.map(function(t) { return {v:t.id,l:teamLabel(t,d.schools)}; })} />
+              <div style={{ display:'flex', gap:10, marginTop:8 }}>
+                <Btn onClick={save} full>Save</Btn>
+                <Btn onClick={function() { setModal(null); }} outline full>Cancel</Btn>
+              </div>
+            </Modal>
+          )}
+        </div>
+      );
+    }
+
+    function AdminCoaches(props) {
+      var d = props.data;
+      const [modal, setModal] = useState(null);
+      const [form,  setForm]  = useState({ name:'', teamIds:[], schoolId:'' });
+      function openAdd()  { setForm({ name:'', teamIds:d.teams[0]?[d.teams[0].id]:[], schoolId:d.schools[0]?d.schools[0].id:'' }); setModal('new'); }
+      function openEdit(c){ setForm({ name:c.name, teamIds:c.teamIds||(c.teamId?[c.teamId]:[]), schoolId:c.schoolId||'' }); setModal(c.id); }
+      function save() {
+        if (!form.name.trim()) return;
+        if (modal==='new') props.upd('coaches', d.coaches.concat({ id:uid(), name:form.name.trim(), teamIds:form.teamIds, schoolId:form.schoolId }));
+        else props.upd('coaches', d.coaches.map(function(c) { return c.id===modal?Object.assign({},c,form):c; }));
+        setModal(null);
+      }
+      return (
+        <div>
+          <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:14 }}>
+            <div style={{ fontWeight:800, fontSize:18 }}>Coaches ({d.coaches.length})</div>
+            <Btn onClick={openAdd} sm>+ Add</Btn>
+          </div>
+          {d.coaches.length===0 && <Card><div style={{ color:T.mut }}>No coaches yet.</div></Card>}
+          {d.coaches.map(function(c) {
+            var school = d.schools.find(function(s) { return s.id===c.schoolId; });
+            var ids = c.teamIds||(c.teamId?[c.teamId]:[]);
+            var tLabels = ids.map(function(id) { return d.teams.find(function(t) { return t.id===id; }); }).filter(Boolean).map(function(t) { return teamLabel(t,d.schools); }).join(' / ');
+            return (
+              <Card key={c.id} style={{ marginBottom:8 }}>
+                <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center' }}>
+                  <div>
+                    <div style={{ fontWeight:700, fontSize:16 }}>{c.name}</div>
+                    <div style={{ color:T.mut, fontSize:13, marginTop:2 }}>{school?school.name+' · ':''}{tLabels||'No team'}</div>
+                  </div>
+                  <div style={{ display:'flex', gap:8 }}>
+                    <Btn onClick={function() { openEdit(c); }} outline sm>Edit</Btn>
+                    <DelBtn id={c.id} onDelete={function(id) { props.upd('coaches', d.coaches.filter(function(x) { return x.id!==id; })); }} />
+                  </div>
+                </div>
+              </Card>
+            );
+          })}
+          {modal && (
+            <Modal title={modal==='new'?'Add Coach':'Edit Coach'} onClose={function() { setModal(null); }}>
+              <Inp label="Coach Name" value={form.name} onChange={function(v) { setForm(function(f) { return Object.assign({},f,{name:v}); }); }} placeholder="Coach name" />
+              <Sel label="School" value={form.schoolId} onChange={function(v) { setForm(function(f) { return Object.assign({},f,{schoolId:v}); }); }}
+                options={[{v:'',l:'-- No School --'}].concat(d.schools.map(function(s) { return {v:s.id,l:s.name}; }))} />
+              <TeamCheckboxes teams={d.teams} selected={form.teamIds} onChange={function(v) { setForm(function(f) { return Object.assign({},f,{teamIds:v}); }); }} schools={d.schools} />
+              <div style={{ display:'flex', gap:10, marginTop:8 }}>
+                <Btn onClick={save} full>Save</Btn>
+                <Btn onClick={function() { setModal(null); }} outline full>Cancel</Btn>
+              </div>
+            </Modal>
+          )}
+        </div>
+      );
+    }
+
+    function AdminReports(props) {
+      var d = props.data;
+      const [view, setView] = useState('team');
+      const [selSchool, setSelSchool] = useState('');
+      const [selTeam,   setSelTeam]   = useState('');
+      const [selP,      setSelP]      = useState('');
+      const [df, setDf] = useState('');
+      const [dt, setDt] = useState('');
+      useEffect(function() { if (d.schools.length>0&&!selSchool) setSelSchool(d.schools[0].id); }, [d.schools]);
+      useEffect(function() { var f = d.teams.find(function(t) { return t.schoolId===selSchool; }); setSelTeam(f?f.id:''); }, [selSchool, d.teams]);
+      useEffect(function() { var f = d.players.find(function(p) { return p.teamId===selTeam; }); setSelP(f?f.id:''); }, [selTeam, d.players]);
+      var fS = d.sessions.filter(function(s) { return (!df||s.date>=df)&&(!dt||s.date<=dt); });
+      var fT = selSchool ? d.teams.filter(function(t) { return t.schoolId===selSchool; }) : d.teams;
+      var tStats = fT.map(function(t) {
+        var pIds = d.players.filter(function(p) { return p.teamId===t.id; }).map(function(p) { return p.id; });
+        var tSess = fS.filter(function(s) { return s.teamId===t.id; });
+        var tSIds = tSess.map(function(s) { return s.id; });
+        var att = d.attendance.filter(function(a) { return pIds.indexOf(a.playerId)>-1&&tSIds.indexOf(a.sessionId)>-1; });
+        var tot = att.length, pres = att.filter(function(a) { return isPresent(a.status); }).length;
+        var tC = d.coaches.filter(function(c) { return (c.teamIds||[c.teamId]).indexOf(t.id)>-1; });
+        var cStats = tC.map(function(c) {
+          var p = tSess.filter(function(s) { return (s.coachIds||[]).indexOf(c.id)>-1; }).length;
+          return Object.assign({},c,{present:p,total:tSess.length,rate:tSess.length>0?Math.round(p/tSess.length*100):null});
+        });
+        return Object.assign({},t,{tot:tot,pres:pres,rate:tot>0?Math.round(pres/tot*100):null,sessCnt:tSess.length,pIds:pIds,tSIds:tSIds,cStats:cStats});
+      });
+      var tP = selTeam ? d.players.filter(function(p) { return p.teamId===selTeam; }) : [];
+      var player = tP.find(function(p) { return p.id===selP; }) || null;
+      var pAtt = selP ? d.attendance.filter(function(a) { return a.playerId===selP&&fS.some(function(s) { return s.id===a.sessionId; }); }) : [];
+      var pPres = pAtt.filter(function(a) { return isPresent(a.status); }).length;
+      var pRows = pAtt.map(function(a) {
+        var sess = fS.find(function(s) { return s.id===a.sessionId; });
+        return sess ? Object.assign({},a,{sess:sess,meta:SM[a.status]||SM.absent}) : null;
+      }).filter(Boolean).sort(function(a,b) { return b.sess.date.localeCompare(a.sess.date); });
+      return (
+        <div>
+          <div style={{ display:'flex', gap:8, marginBottom:16 }}>
+            <Btn onClick={function() { setView('team'); }}   outline={view!=='team'}   sm full>Teams</Btn>
+            <Btn onClick={function() { setView('player'); }} outline={view!=='player'} sm full>Players</Btn>
+          </div>
+          <DateFilter from={df} to={dt} setFrom={setDf} setTo={setDt} />
+          {d.schools.length>1 && <Sel label="School" value={selSchool} onChange={setSelSchool} options={d.schools.map(function(s) { return {v:s.id,l:s.name}; })} />}
+          {view==='team' && (
+            <div>
+              {tStats.length===0 ? <Card><div style={{ color:T.mut }}>No teams.</div></Card> : tStats.map(function(t) {
+                return (
+                  <Card key={t.id} style={{ marginBottom:14 }}>
+                    <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:12 }}>
+                      <div>
+                        <div style={{ fontWeight:800, fontSize:17 }}>{teamLabel(t, d.schools)}</div>
+                        <div style={{ color:T.mut, fontSize:13, marginTop:2 }}>{t.sessCnt} sessions · {d.players.filter(function(p) { return p.teamId===t.id; }).length} players</div>
+                      </div>
+                      {t.rate!==null ? <div style={{ textAlign:'center' }}><div style={{ fontSize:28, fontWeight:900, color:t.rate>75?T.grn:t.rate>50?T.org:T.red }}>{t.rate}%</div><div style={{ color:T.mut, fontSize:10 }}>att.</div></div> : <div style={{ color:T.mut }}>No data</div>}
+                    </div>
+                    {t.tot>0 && <div style={{ display:'flex', gap:6, flexWrap:'wrap', marginBottom:12 }}>{Object.keys(SM).map(function(k) { var cnt=d.attendance.filter(function(a) { return t.pIds.indexOf(a.playerId)>-1&&t.tSIds.indexOf(a.sessionId)>-1&&a.status===k; }).length; return cnt>0?<Badge key={k} label={SM[k].label+': '+cnt} color={SM[k].color}/>:null; })}</div>}
+                    {t.cStats.length>0 && <div style={{ borderTop:'1px solid '+T.bdr, paddingTop:10 }}><div style={{ color:T.mut, fontSize:11, fontWeight:700, marginBottom:8 }}>COACH ATTENDANCE</div>{t.cStats.map(function(c) { return (<div key={c.id} style={{ display:'flex', justifyContent:'space-between', alignItems:'center', padding:'6px 0', borderBottom:'1px solid '+T.bdr }}><span style={{ color:T.txt, fontSize:14, fontWeight:600 }}>{c.name}</span><div style={{ display:'flex', alignItems:'center', gap:8 }}><span style={{ color:T.mut, fontSize:13 }}>{c.present}/{c.total}</span>{c.rate!==null&&<Badge label={c.rate+'%'} color={c.rate>75?T.grn:c.rate>50?T.org:T.red}/>}</div></div>); })}</div>}
+                  </Card>
+                );
+              })}
+            </div>
+          )}
+          {view==='player' && (
+            <div>
+              <Sel label="Team" value={selTeam} onChange={setSelTeam} options={fT.map(function(t) { return {v:t.id,l:teamLabel(t,d.schools)}; })} />
+              {tP.length===0 ? <Card><div style={{ color:T.mut }}>No players.</div></Card> : (
+                <div>
+                  <Sel label="Player" value={selP} onChange={setSelP} options={tP.map(function(p) { return {v:p.id,l:p.name+' #'+p.number+' - '+p.position}; })} />
+                  {player && (
+                    <div>
+                      <StatGrid>
+                        <StatCard label="Sessions" value={pAtt.length} />
+                        <StatCard label="Present"  value={pPres} />
+                        <StatCard label="Rate" value={pAtt.length>0?Math.round(pPres/pAtt.length*100)+'%':'-'} color={pAtt.length>0?(pPres/pAtt.length>0.75?T.grn:T.org):T.mut} />
+                      </StatGrid>
+                      {pRows.length===0 ? <Card><div style={{ color:T.mut }}>No sessions.</div></Card> : pRows.map(function(r) {
+                        return (
+                          <Card key={r.id} style={{ marginBottom:8 }}>
+                            <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center' }}>
+                              <div><div style={{ fontWeight:700, fontSize:15 }}>{r.sess.type}</div><div style={{ color:T.mut, fontSize:13 }}>{r.sess.date}</div></div>
+                              <Badge label={r.meta.label} color={r.meta.color} />
+                            </div>
+                          </Card>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    function AdminHistory(props) {
+      var d = props.data;
+      const [sel, setSel] = useState(null);
+      function deleteSession(id) {
+        props.upd('sessions',   d.sessions.filter(function(s) { return s.id!==id; }));
+        props.upd('attendance', d.attendance.filter(function(a) { return a.sessionId!==id; }));
+        if (sel&&sel.id===id) setSel(null);
+      }
+      var sorted = d.sessions.slice().sort(function(a,b) { return b.date.localeCompare(a.date); });
+      if (sel) {
+        var sAtt = d.attendance.filter(function(a) { return a.sessionId===sel.id; });
+        var pres = sAtt.filter(function(a) { return isPresent(a.status); }).length;
+        var sTeam = d.teams.find(function(t) { return t.id===sel.teamId; });
+        var school = sTeam ? d.schools.find(function(s) { return s.id===sTeam.schoolId; }) : null;
+        var cNames = (sel.coachIds||[]).map(function(id) { return d.coaches.find(function(c) { return c.id===id; }); }).filter(Boolean).map(function(c) { return c.name; });
+        var sP = d.players.filter(function(p) { return p.teamId===sel.teamId; });
+        return (
+          <div>
+            <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:16 }}>
+              <button onClick={function() { setSel(null); }} style={{ background:T.card, border:'1px solid '+T.bdr, borderRadius:8, color:T.mut, cursor:'pointer', padding:'8px 16px', fontSize:14, fontWeight:600 }}>Back</button>
+              <DelBtn id={sel.id} onDelete={deleteSession} />
+            </div>
+            <Card style={{ marginBottom:14 }}>
+              <div style={{ fontWeight:800, fontSize:18 }}>{sel.type}</div>
+              <div style={{ color:T.mut, fontSize:14, marginTop:4 }}>{sel.date} · {school?school.name:(sTeam?sTeam.name:'?')} ({sTeam?sTeam.ageGroup:'?'})</div>
+              <div style={{ marginTop:12, display:'flex', gap:8, flexWrap:'wrap' }}>
+                <Badge label={pres+'/'+sAtt.length+' Players'} color={T.grn} />
+                {cNames.length>0 && <Badge label={'Coaches: '+cNames.join(', ')} color={T.acc} />}
+              </div>
+            </Card>
+            {sAtt.map(function(a) {
+              var p = sP.find(function(x) { return x.id===a.playerId; });
+              if (!p) return null;
+              var meta = SM[a.status]||SM.absent;
+              return (
+                <Card key={a.id} style={{ marginBottom:8 }}>
+                  <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center' }}>
+                    <div style={{ display:'flex', alignItems:'center', gap:12 }}>
+                      <div style={{ width:36, height:36, borderRadius:8, background:T.acc, color:'#000', display:'flex', alignItems:'center', justifyContent:'center', fontWeight:900, fontSize:14 }}>{p.number}</div>
+                      <div><div style={{ fontWeight:700, fontSize:15 }}>{p.name}</div><div style={{ color:T.mut, fontSize:12 }}>{p.position}</div></div>
+                    </div>
+                    <Badge label={meta.label} color={meta.color} />
+                  </div>
+                </Card>
+              );
+            })}
+          </div>
+        );
+      }
+      return (
+        <div>
+          <div style={{ fontWeight:800, fontSize:18, marginBottom:16 }}>All Sessions ({d.sessions.length})</div>
+          {d.sessions.length===0 ? <Card><div style={{ color:T.mut }}>No sessions yet.</div></Card> : sorted.map(function(s) {
+            var sA = d.attendance.filter(function(a) { return a.sessionId===s.id; });
+            var sP2 = sA.filter(function(a) { return isPresent(a.status); }).length;
+            var sTeam2 = d.teams.find(function(t) { return t.id===s.teamId; });
+            var sc = sTeam2 ? d.schools.find(function(x) { return x.id===sTeam2.schoolId; }) : null;
+            return (
+              <Card key={s.id} style={{ marginBottom:10 }}>
+                <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', gap:10 }}>
+                  <div style={{ flex:1, cursor:'pointer' }} onClick={function() { setSel(s); }}>
+                    <div style={{ fontWeight:700, fontSize:15 }}>{s.type}</div>
+                    <div style={{ color:T.mut, fontSize:13, marginTop:2 }}>{s.date} · {sc?sc.name:(sTeam2?sTeam2.name:'?')} ({sTeam2?sTeam2.ageGroup:'?'})</div>
+                  </div>
+                  <div style={{ display:'flex', alignItems:'center', gap:10, flexShrink:0 }}>
+                    <Badge label={sP2+'/'+sA.length} color={T.grn} />
+                    <DelBtn id={s.id} onDelete={deleteSession} />
+                  </div>
+                </div>
+              </Card>
+            );
+          })}
+        </div>
+      );
+    }
+
+    function SchoolApp(props) {
+      const [tab, setTab] = useState('Teams');
+      function upd(key, val) { props.setData(function(d) { return Object.assign({}, d, { [key]:val }); }); sSet(key, val); }
+      var schoolTeams = props.data.teams.filter(function(t) { return t.schoolId===props.school.id; });
+      var teamIds = schoolTeams.map(function(t) { return t.id; });
+      var players = props.data.players.filter(function(p) { return teamIds.indexOf(p.teamId)>-1; });
+      var logger = { id:props.school.id, name:props.school.name, teamIds:teamIds };
+      var subLabel = schoolTeams.map(function(t) { return t.ageGroup; }).join(' / ') || 'No teams';
+      return (
+        <div style={{ minHeight:'100vh', background:T.bg, color:T.txt }}>
+          <Header name={props.school.name} sub={'SCHOOL · '+subLabel} onLogout={props.onLogout} />
+          <div style={{ padding:'16px', maxWidth:560, margin:'0 auto', paddingBottom:90 }}>
+            {tab==='Teams'       && <SchoolTeams players={players} schoolTeams={schoolTeams} data={props.data} upd={upd} />}
+            {tab==='Log Session' && <SessionLog  data={props.data} upd={upd} logger={logger} availTeams={schoolTeams} />}
+            {tab==='History'     && <SessionHistory data={props.data} teamIds={teamIds} />}
+          </div>
+          <BottomNav tabs={['Teams','Log Session','History']} active={tab} onSelect={setTab} />
+        </div>
+      );
+    }
+
+    function SchoolTeams(props) {
+      const [modal, setModal] = useState(null);
+      const [form,  setForm]  = useState({ name:'', number:'', position:'QB', teamId:'' });
+      function openAdd(teamId) { setForm({ name:'', number:'', position:'QB', teamId:teamId }); setModal('new'); }
+      function save() {
+        if (!form.name.trim()) return;
+        props.upd('players', props.data.players.concat({ id:uid(), name:form.name.trim(), number:form.number, position:form.position, teamId:form.teamId }));
+        setModal(null);
+      }
+      return (
+        <div>
+          {props.schoolTeams.length===0 && <Card><div style={{ color:T.mut }}>No teams assigned yet.</div></Card>}
+          {props.schoolTeams.map(function(team) {
+            var tp = props.players.filter(function(p) { return p.teamId===team.id; });
+            return (
+              <div key={team.id} style={{ marginBottom:28 }}>
+                <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:12 }}>
+                  <div style={{ fontWeight:800, fontSize:18, color:T.acc }}>{team.name} <span style={{ color:T.mut, fontWeight:400, fontSize:14 }}>({team.ageGroup}) · {tp.length}</span></div>
+                  <Btn onClick={function() { openAdd(team.id); }} sm>+ Player</Btn>
+                </div>
+                {tp.length===0 ? <Card><div style={{ color:T.mut }}>No players yet.</div></Card>
+                  : tp.map(function(p) {
+                      return (
+                        <Card key={p.id} style={{ marginBottom:8 }}>
+                          <div style={{ display:'flex', alignItems:'center', gap:14 }}>
+                            <div style={{ width:44, height:44, borderRadius:10, background:T.acc, color:'#000', display:'flex', alignItems:'center', justifyContent:'center', fontWeight:900, fontSize:16, flexShrink:0 }}>{p.number||'?'}</div>
+                            <div><div style={{ fontWeight:700, fontSize:15 }}>{p.name}</div><div style={{ color:T.mut, fontSize:13 }}>{p.position}</div></div>
+                          </div>
+                        </Card>
+                      );
+                    })
+                }
+              </div>
+            );
+          })}
+          {modal && (
+            <Modal title="Add Player" onClose={function() { setModal(null); }}>
+              <Inp label="Full Name" value={form.name}     onChange={function(v) { setForm(function(f) { return Object.assign({},f,{name:v}); }); }}     placeholder="Player name" />
+              <Inp label="Jersey #"  value={form.number}   onChange={function(v) { setForm(function(f) { return Object.assign({},f,{number:v}); }); }}   placeholder="e.g. 7" />
+              <Sel label="Position"  value={form.position} onChange={function(v) { setForm(function(f) { return Object.assign({},f,{position:v}); }); }} options={POS} />
+              {props.schoolTeams.length>1 && <Sel label="Team" value={form.teamId} onChange={function(v) { setForm(function(f) { return Object.assign({},f,{teamId:v}); }); }} options={props.schoolTeams.map(function(t) { return {v:t.id,l:teamLabel(t,props.data.schools)}; })} />}
+              <div style={{ display:'flex', gap:10, marginTop:8 }}>
+                <Btn onClick={save} full>Save</Btn>
+                <Btn onClick={function() { setModal(null); }} outline full>Cancel</Btn>
+              </div>
+            </Modal>
+          )}
+        </div>
+      );
+    }
+
+    function SessionLog(props) {
+      const [step, setStep] = useState(1);
+      const [selTeamId, setSelTeamId] = useState(props.availTeams[0]?props.availTeams[0].id:'');
+      const [sessType,  setSessType]  = useState('Practice');
+      const [customType,setCustomType]= useState('');
+      const [date, setDate] = useState(todayStr());
+      const [att,  setAtt]  = useState({});
+      const [pc,   setPc]   = useState([]);
+      const [saved,setSaved]= useState(false);
+      var sP = props.data.players.filter(function(p) { return p.teamId===selTeamId; });
+      var tC = props.data.coaches.filter(function(c) { return (c.teamIds||[c.teamId]).indexOf(selTeamId)>-1; });
+      var selTeam = props.data.teams.find(function(t) { return t.id===selTeamId; });
+      var school  = selTeam ? props.data.schools.find(function(s) { return s.id===selTeam.schoolId; }) : null;
+      function next() {
+        var a = {};
+        sP.forEach(function(p) { a[p.id]='present'; });
+        setAtt(a); setPc(tC.map(function(c) { return c.id; })); setStep(2);
+      }
+      function submit() {
+        var sid = uid();
+        var type = sessType==='Other'?(customType||'Other'):sessType;
+        props.upd('sessions',   props.data.sessions.concat({ id:sid, date:date, type:type, teamId:selTeamId, coachId:props.logger.id, coachIds:pc }));
+        props.upd('attendance', props.data.attendance.concat(sP.map(function(p) { return { id:uid(), sessionId:sid, playerId:p.id, status:att[p.id]||'present' }; })));
+        setSaved(true);
+      }
+      function reset() { setSaved(false); setStep(1); setSessType('Practice'); setCustomType(''); setDate(todayStr()); }
+      function setAll(s) { var a={}; sP.forEach(function(p) { a[p.id]=s; }); setAtt(a); }
+      if (saved) return (
+        <div style={{ textAlign:'center', paddingTop:60 }}>
+          <div style={{ fontSize:60 }}>✅</div>
+          <div style={{ fontWeight:900, fontSize:22, color:T.grn, marginTop:16 }}>Saved!</div>
+          <div style={{ color:T.mut, marginTop:8, marginBottom:32, fontSize:15 }}>{sP.length} players · {date}</div>
+          <Btn onClick={reset} full>Log Another Session</Btn>
+        </div>
+      );
+      if (step===1) return (
+        <div>
+          <div style={{ fontWeight:800, fontSize:20, marginBottom:16 }}>New Session</div>
+          <Card>
+            {props.availTeams.length>1 && <Sel label="Team" value={selTeamId} onChange={setSelTeamId} options={props.availTeams.map(function(t) { return {v:t.id,l:teamLabel(t,props.data.schools)}; })} />}
+            {props.availTeams.length===1&&selTeam && <div style={{ marginBottom:16, padding:'12px 14px', background:T.bg, borderRadius:10, border:'1px solid '+T.bdr }}><div style={{ color:T.mut, fontSize:11, fontWeight:700 }}>TEAM</div><div style={{ color:T.txt, fontWeight:700, fontSize:16, marginTop:2 }}>{school?school.name:selTeam.name} ({selTeam.ageGroup})</div></div>}
+            <Inp label="Date" value={date} onChange={setDate} type="date" />
+            <Sel label="Session Type" value={sessType} onChange={setSessType} options={ST} />
+            {sessType==='Other' && <Inp label="Specify" value={customType} onChange={setCustomType} placeholder="e.g. Team Meeting..." />}
+            <div style={{ marginTop:8 }}>
+              <Btn onClick={next} full disabled={!selTeamId||sP.length===0}>Continue to Attendance</Btn>
+              {selTeamId&&sP.length===0 && <div style={{ color:T.red, fontSize:13, marginTop:10 }}>No players in this team yet.</div>}
+            </div>
+          </Card>
+        </div>
+      );
+      return (
+        <div>
+          <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:14 }}>
+            <div style={{ fontWeight:800, fontSize:20 }}>Attendance</div>
+            <button onClick={function() { setStep(1); }} style={{ background:T.card, border:'1px solid '+T.bdr, borderRadius:8, color:T.mut, cursor:'pointer', padding:'7px 14px', fontSize:13, fontWeight:600 }}>Back</button>
+          </div>
+          <Card style={{ marginBottom:12 }}>
+            <div style={{ fontWeight:700, fontSize:15 }}>{sessType==='Other'?(customType||'Other'):sessType}</div>
+            <div style={{ color:T.mut, fontSize:13, marginTop:2 }}>{date} · {school?school.name:(selTeam?selTeam.name:'')} ({selTeam?selTeam.ageGroup:''})</div>
+          </Card>
+          {tC.length>0 && <Card style={{ marginBottom:12 }}><CoachCheckboxes label="Coaches Present" coaches={tC} selected={pc} onChange={setPc} /></Card>}
+          <div style={{ display:'flex', gap:8, marginBottom:14, overflowX:'auto', paddingBottom:4 }}>
+            <span style={{ color:T.mut, fontSize:12, fontWeight:700, alignSelf:'center', flexShrink:0 }}>SET ALL:</span>
+            {Object.keys(SM).map(function(k) {
+              return <button key={k} onClick={function() { setAll(k); }} style={{ background:SM[k].color+'22', color:SM[k].color, border:'1px solid '+SM[k].color+'44', borderRadius:20, padding:'6px 14px', fontSize:13, fontWeight:700, cursor:'pointer', flexShrink:0, minHeight:36 }}>{SM[k].label}</button>;
+            })}
+          </div>
+          {sP.map(function(p) {
+            return (
+              <Card key={p.id} style={{ marginBottom:10 }}>
+                <div style={{ display:'flex', alignItems:'center', gap:12, marginBottom:10 }}>
+                  <div style={{ width:40, height:40, borderRadius:8, background:T.acc, color:'#000', display:'flex', alignItems:'center', justifyContent:'center', fontWeight:900, fontSize:15, flexShrink:0 }}>{p.number||'?'}</div>
+                  <div style={{ fontWeight:700, fontSize:15 }}>{p.name} <span style={{ color:T.mut, fontWeight:400, fontSize:13 }}>· {p.position}</span></div>
+                </div>
+                <div style={{ display:'flex', gap:6, flexWrap:'wrap' }}>
+                  {Object.keys(SM).map(function(k) {
+                    var active = att[p.id]===k;
+                    return <button key={k} onClick={function() { setAtt(function(a) { return Object.assign({},a,{ [p.id]:k }); }); }} style={{ flex:1, minWidth:60, padding:'8px 4px', borderRadius:8, border:'2px solid '+(active?SM[k].color:T.bdr), background:active?SM[k].color+'33':'transparent', color:active?SM[k].color:T.mut, fontSize:12, fontWeight:700, cursor:'pointer', minHeight:38 }}>{SM[k].label}</button>;
+                  })}
+                </div>
+              </Card>
+            );
+          })}
+          <div style={{ position:'sticky', bottom:80, paddingTop:12 }}>
+            <Btn onClick={submit} full>Save Session</Btn>
+          </div>
+        </div>
+      );
+    }
+
+    function SessionHistory(props) {
+      var sessions = props.data.sessions.filter(function(s) { return props.teamIds.indexOf(s.teamId)>-1; }).sort(function(a,b) { return b.date.localeCompare(a.date); });
+      var players  = props.data.players.filter(function(p) { return props.teamIds.indexOf(p.teamId)>-1; });
+      const [sel, setSel] = useState(null);
+      if (sel) {
+        var sAtt = props.data.attendance.filter(function(a) { return a.sessionId===sel.id; });
+        var pres = sAtt.filter(function(a) { return isPresent(a.status); }).length;
+        var sTeam = props.data.teams.find(function(t) { return t.id===sel.teamId; });
+        var school = sTeam ? props.data.schools.find(function(s) { return s.id===sTeam.schoolId; }) : null;
+        var cNames = (sel.coachIds||[]).map(function(id) { return props.data.coaches.find(function(c) { return c.id===id; }); }).filter(Boolean).map(function(c) { return c.name; });
+        return (
+          <div>
+            <button onClick={function() { setSel(null); }} style={{ background:T.card, border:'1px solid '+T.bdr, borderRadius:8, color:T.mut, cursor:'pointer', padding:'8px 16px', fontSize:14, fontWeight:600, marginBottom:16 }}>Back</button>
+            <Card style={{ marginBottom:14 }}>
+              <div style={{ fontWeight:800, fontSize:18 }}>{sel.type}</div>
+              <div style={{ color:T.mut, fontSize:14, marginTop:4 }}>{sel.date} · {school?school.name:(sTeam?sTeam.name:'?')} ({sTeam?sTeam.ageGroup:'?'})</div>
+              <div style={{ marginTop:12, display:'flex', gap:8, flexWrap:'wrap' }}>
+                <Badge label={pres+'/'+sAtt.length+' Players'} color={T.grn} />
+                {cNames.length>0 && <Badge label={'Coaches: '+cNames.join(', ')} color={T.acc} />}
+              </div>
+            </Card>
+            {sAtt.map(function(a) {
+              var p = players.find(function(x) { return x.id===a.playerId; });
+              if (!p) return null;
+              var meta = SM[a.status]||SM.absent;
+              return (
+                <Card key={a.id} style={{ marginBottom:8 }}>
+                  <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center' }}>
+                    <div style={{ display:'flex', alignItems:'center', gap:12 }}>
+                      <div style={{ width:36, height:36, borderRadius:8, background:T.acc, color:'#000', display:'flex', alignItems:'center', justifyContent:'center', fontWeight:900, fontSize:14 }}>{p.number}</div>
+                      <div><div style={{ fontWeight:700, fontSize:15 }}>{p.name}</div><div style={{ color:T.mut, fontSize:12 }}>{p.position}</div></div>
+                    </div>
+                    <Badge label={meta.label} color={meta.color} />
+                  </div>
+                </Card>
+              );
+            })}
+          </div>
+        );
+      }
+      return (
+        <div>
+          <div style={{ fontWeight:800, fontSize:20, marginBottom:16 }}>History ({sessions.length})</div>
+          {sessions.length===0 ? <Card><div style={{ color:T.mut }}>No sessions yet.</div></Card> : sessions.map(function(s) {
+            var sA = props.data.attendance.filter(function(a) { return a.sessionId===s.id; });
+            var sP2 = sA.filter(function(a) { return isPresent(a.status); }).length;
+            var sTeam2 = props.data.teams.find(function(t) { return t.id===s.teamId; });
+            var sc = sTeam2 ? props.data.schools.find(function(x) { return x.id===sTeam2.schoolId; }) : null;
+            return (
+              <Card key={s.id} style={{ marginBottom:10, cursor:'pointer' }} onClick={function() { setSel(s); }}>
+                <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center' }}>
+                  <div>
+                    <div style={{ fontWeight:700, fontSize:15 }}>{s.type}</div>
+                    <div style={{ color:T.mut, fontSize:13, marginTop:2 }}>{s.date} · {sc?sc.name:(sTeam2?sTeam2.name:'?')} ({sTeam2?sTeam2.ageGroup:'?'})</div>
+                  </div>
+                  <div style={{ display:'flex', alignItems:'center', gap:10 }}>
+                    <Badge label={sP2+'/'+sA.length} color={T.grn} />
+                    <span style={{ color:T.mut, fontSize:18 }}>›</span>
+                  </div>
+                </div>
+              </Card>
+            );
+          })}
+        </div>
+      );
+    }
+
+    function App() {
+      const [loading, setLoading] = useState(true);
+      const [data,    setData]    = useState(null);
+      const [auth,    setAuth]    = useState(null);
+      useEffect(function() {
+        (async function() {
+          try {
+            var settings   = await sGet('settings',   SEED.settings);
+            var schools    = await sGet('schools',     SEED.schools);
+            var teams      = await sGet('teams',       SEED.teams);
+            var coaches    = await sGet('coaches',     SEED.coaches);
+            var players    = await sGet('players',     SEED.players);
+            var sessions   = await sGet('sessions',    SEED.sessions);
+            var attendance = await sGet('attendance',  SEED.attendance);
+            setData({ settings, schools, teams, coaches, players, sessions, attendance });
+          } catch(e) {
+            setData(Object.assign({}, SEED));
+          } finally {
+            setLoading(false);
+          }
+        })();
+      }, []);
+      function handleLogin(pin, onErr) {
+        if (pin===data.settings.adminPin) { setAuth({ role:'admin' }); return; }
+        var school = data.schools.find(function(s) { return s.pin===pin; });
+        if (school) { setAuth({ role:'school', school:school }); return; }
+        onErr('Incorrect PIN. Try again.');
+      }
+      if (loading) return (
+        <div style={{ minHeight:'100vh', background:T.bg, display:'flex', alignItems:'center', justifyContent:'center' }}>
+          <div style={{ color:T.acc, fontWeight:700, fontSize:16, letterSpacing:'2px' }}>LOADING...</div>
+        </div>
+      );
+      if (!auth) return <Login onLogin={handleLogin} />;
+      if (auth.role==='school') return <SchoolApp data={data} setData={setData} school={auth.school} onLogout={function() { setAuth(null); }} />;
+      return <AdminApp data={data} setData={setData} onLogout={function() { setAuth(null); }} />;
+    }
+
+    ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+  </script>
+</body>
+</html>
